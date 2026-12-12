@@ -16,7 +16,6 @@ from PIL import ImageGrab
 
 PORT = 8765
 INTERVAL = 600
-HEARTBEAT_TIMEOUT = 60
 TOKEN = secrets.token_urlsafe(24)
 state = {"data": None, "received": 0.0}
 state_lock = threading.Lock()
@@ -106,7 +105,7 @@ def send_webhook(url, data, screenshot, capture_error):
         for title, key in [("Player Name", "name"), ("Display Name", "display_name"),
                            ("Map", "place"), ("Uptime", "uptime"), ("Ping", "ping")]
     ]
-    embed = {"title": "🟢 Roblox Monitor", "color": 0x2ECC71, "fields": fields}
+    embed = {"title": "🟢 Roblox Status", "color": 0x2ECC71, "fields": fields}
     if screenshot:
         embed["image"] = {"url": "attachment://roblox.jpg"}
     else:
@@ -123,26 +122,6 @@ def send_webhook(url, data, screenshot, capture_error):
     with urllib.request.urlopen(request, timeout=20) as response:
         if not 200 <= response.status < 300:
             raise RuntimeError(f"HTTP {response.status}")
-
-
-def send_disconnect_alert(url, data):
-    payload = json.dumps({
-        "embeds": [{
-            "title": "🔴 Roblox connection lost",
-            "description": "No game update for 60 seconds. Roblox may have disconnected, or the status script may have stopped.",
-            "color": 0xE74C3C,
-            "fields": [{"name": "Player", "value": data["name"] or "Unavailable"}],
-        }],
-        "allowed_mentions": {"parse": []},
-    }).encode("utf-8")
-    request = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(request, timeout=20) as response:
-        if not 200 <= response.status < 300:
-            raise RuntimeError(f"HTTP {response.status}")
-
-
-def game_data_expired(data, received, now):
-    return data is not None and now - received >= HEARTBEAT_TIMEOUT
 
 
 def next_send_delay(started, now):
@@ -198,7 +177,7 @@ def main():
 
     def update_connection():
         with state_lock:
-            connected = state["data"] is not None and not game_data_expired(state["data"], state["received"], time.monotonic())
+            connected = state["data"] is not None and time.monotonic() - state["received"] < 60
         connection.set("Game data received" if connected else "Waiting for game data or data expired")
         root.after(1000, update_connection)
 
@@ -213,36 +192,11 @@ def main():
     Button(root, text="Stop", command=close).pack()
     root.protocol("WM_DELETE_WINDOW", close)
 
-    def watch_disconnect():
-        alerted = False
-        retry_at = 0
-        while not stop.wait(5):
-            now = time.monotonic()
-            with state_lock:
-                data, received = state["data"], state["received"]
-            if not game_data_expired(data, received, now):
-                alerted = False
-                retry_at = 0
-            elif not alerted and now >= retry_at:
-                try:
-                    send_disconnect_alert(url, data)
-                    alerted = True
-                except Exception as exc:
-                    retry_after = 60
-                    if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
-                        try:
-                            retry_after = max(retry_after, float(exc.headers.get("Retry-After", 0)))
-                        except (TypeError, ValueError):
-                            pass
-                    retry_at = time.monotonic() + retry_after
-                    if not stop.is_set():
-                        root.after(0, status.set, "Disconnect alert failed: " + str(exc))
-
     def worker():
         while not stop.is_set():
             started = time.monotonic()
             with state_lock:
-                data = state["data"] if not game_data_expired(state["data"], state["received"], time.monotonic()) else None
+                data = state["data"] if time.monotonic() - state["received"] < 60 else None
             try:
                 capture_error = send_cycle(url, data, stop)
                 if capture_error is None:
@@ -257,7 +211,6 @@ def main():
             stop.wait(next_send_delay(started, time.monotonic()))
 
     threading.Thread(target=worker, daemon=True).start()
-    threading.Thread(target=watch_disconnect, daemon=True).start()
     root.mainloop()
 
 
