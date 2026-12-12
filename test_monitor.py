@@ -1,11 +1,13 @@
 import json
 import unittest
-import json
 import threading
 import http.client
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import monitor
+from secret_store import load_webhook, save_webhook
 
 
 class FakeResponse:
@@ -19,6 +21,39 @@ class FakeResponse:
 
 
 class MonitorTests(unittest.TestCase):
+    @patch("secret_store.os.replace", side_effect=OSError("disk error"))
+    @patch("secret_store.protect", return_value=b"encrypted replacement")
+    def test_failed_webhook_replacement_preserves_previous_value(self, encrypt, replace):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "webhook"
+            path.write_bytes(b"original")
+            with self.assertRaises(OSError):
+                save_webhook(path, "new")
+            self.assertEqual(path.read_bytes(), b"original")
+            self.assertEqual(list(Path(directory).iterdir()), [path])
+
+    @patch("monitor.urllib.request.urlopen", return_value=FakeResponse())
+    def test_missing_window_sends_red_alert_even_with_game_data(self, send):
+        monitor.send_webhook("https://discord.com/api/webhooks/123/token", {"name": "Player"}, None, "no window")
+        body = send.call_args.args[0].data
+        self.assertIn(b'"color": 15158332', body)
+        self.assertIn(b"Screenshot unavailable", body)
+
+    def test_saved_webhook_is_encrypted_and_can_be_reloaded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "webhook"
+            url = "https://discord.com/api/webhooks/123/example"
+            save_webhook(path, url)
+            self.assertNotIn(url.encode(), path.read_bytes())
+            self.assertEqual(load_webhook(path), url)
+
+    @patch("monitor.urllib.request.urlopen", return_value=FakeResponse())
+    def test_status_without_game_data_does_not_claim_online(self, send):
+        monitor.send_webhook("https://discord.com/api/webhooks/123/token", {}, None, "no window")
+        body = send.call_args.args[0].data
+        self.assertIn(b"Game status unavailable", body)
+        self.assertIn(b"may have disconnected", body)
+
     def test_game_data_expires_only_after_first_update(self):
         self.assertFalse(monitor.game_data_expired(None, 0, 100))
         self.assertFalse(monitor.game_data_expired({"name": "Player"}, 100, 159))
