@@ -18,6 +18,7 @@ from secret_store import load_webhook, save_webhook
 
 PORT = 8765
 INTERVAL = 60
+HEARTBEAT_TIMEOUT = 60
 TOKEN = secrets.token_urlsafe(24)
 WEBHOOK_FILE = Path(__file__).resolve().parent / ".ropulse-webhook"
 state = {"data": None, "received": 0.0}
@@ -114,6 +115,8 @@ def send_webhook(url, data, screenshot, capture_error):
     if screenshot:
         embed["image"] = {"url": "attachment://roblox.jpg"}
     else:
+        embed["title"] = "🔴 Roblox screenshot unavailable"
+        embed["color"] = 0xE74C3C
         embed["description"] += "\nScreenshot unavailable: " + capture_error[:500]
     payload = json.dumps({"embeds": [embed], "allowed_mentions": {"parse": []}}, ensure_ascii=False).encode("utf-8")
     boundary = "----RobloxMonitor" + secrets.token_hex(16)
@@ -127,6 +130,22 @@ def send_webhook(url, data, screenshot, capture_error):
     with urllib.request.urlopen(request, timeout=20) as response:
         if not 200 <= response.status < 300:
             raise RuntimeError(f"HTTP {response.status}")
+
+
+def game_data_expired(data, received, now):
+    return data is not None and now - received >= HEARTBEAT_TIMEOUT
+
+
+def send_disconnect_alert(url, data):
+    payload = json.dumps({"embeds": [{
+        "title": "🔴 Roblox connection may be lost",
+        "description": "No game update for 60 seconds. Roblox may have disconnected, or the status script may have stopped.",
+        "color": 0xE74C3C,
+        "fields": [{"name": "Player", "value": data["name"] or "Unavailable"}],
+    }], "allowed_mentions": {"parse": []}}).encode("utf-8")
+    request = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "User-Agent": "DiscordBot (https://github.com/porchyy/RoPulse, 1.0)"}, method="POST")
+    with urllib.request.urlopen(request, timeout=20):
+        pass
 
 
 def next_send_delay(started, now):
@@ -207,6 +226,31 @@ def main():
     Button(root, text="Stop", command=close).pack()
     root.protocol("WM_DELETE_WINDOW", close)
 
+    def watch_disconnect():
+        alerted = False
+        retry_at = 0
+        while not stop.wait(5):
+            now = time.monotonic()
+            with state_lock:
+                data, received = state["data"], state["received"]
+            if not game_data_expired(data, received, now):
+                alerted = False
+                retry_at = 0
+            elif not alerted and now >= retry_at:
+                try:
+                    send_disconnect_alert(url, data)
+                    alerted = True
+                except Exception as exc:
+                    delay = 60
+                    if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+                        try:
+                            delay = max(delay, float(exc.headers.get("Retry-After", 0)))
+                        except (TypeError, ValueError):
+                            pass
+                    retry_at = time.monotonic() + delay
+                    if not stop.is_set():
+                        root.after(0, status.set, "Disconnect alert failed: " + str(exc))
+
     def worker():
         while not stop.is_set():
             started = time.monotonic()
@@ -226,6 +270,7 @@ def main():
             stop.wait(next_send_delay(started, time.monotonic()))
 
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=watch_disconnect, daemon=True).start()
     root.mainloop()
 
 

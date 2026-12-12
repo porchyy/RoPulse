@@ -49,7 +49,7 @@ class MonitorTests(unittest.TestCase):
 
     @patch("monitor.urllib.request.urlopen", return_value=FakeResponse())
     def test_status_without_game_data_does_not_claim_online(self, send):
-        monitor.send_webhook("https://discord.com/api/webhooks/123/token", {}, None, "no window")
+        monitor.send_webhook("https://discord.com/api/webhooks/123/token", {}, b"image", "")
         body = send.call_args.args[0].data
         self.assertIn(b"Game status unavailable", body)
         self.assertIn(b"may have disconnected", body)

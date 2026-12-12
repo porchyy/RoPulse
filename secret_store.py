@@ -1,4 +1,6 @@
 import ctypes
+import os
+import tempfile
 from ctypes import wintypes
 from pathlib import Path
 
@@ -28,7 +30,17 @@ def protect(data, decrypt=False):
 
 
 def save_webhook(path, url):
-    Path(path).write_bytes(protect(url.encode("utf-8")))
+    path = Path(path)
+    encrypted = protect(url.encode("utf-8"))
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+        try:
+            temporary.write(encrypted)
+            temporary.close()
+            os.replace(temporary.name, path)
+        finally:
+            temporary.close()
+            if os.path.exists(temporary.name):
+                os.unlink(temporary.name)
 
 
 def load_webhook(path):
