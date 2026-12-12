@@ -73,7 +73,7 @@ class MonitorTests(unittest.TestCase):
             thread.join()
 
     def test_next_send_wait_uses_start_time(self):
-        self.assertEqual(monitor.next_send_delay(100, 115), 585)
+        self.assertEqual(monitor.next_send_delay(100, 115), 45)
         self.assertEqual(monitor.next_send_delay(100, 800), 0)
 
     @patch("monitor.send_webhook")

@@ -15,7 +15,7 @@ from tkinter import Button, Entry, Label, StringVar, Tk, simpledialog, messagebo
 from PIL import ImageGrab
 
 PORT = 8765
-INTERVAL = 600
+INTERVAL = 60
 TOKEN = secrets.token_urlsafe(24)
 state = {"data": None, "received": 0.0}
 state_lock = threading.Lock()
@@ -166,7 +166,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     status = StringVar(value="Starting")
     connection = StringVar(value="Waiting for game data")
-    Label(root, text="Capturing Roblox and sending to Discord every 10 minutes").pack(pady=8)
+    Label(root, text="Capturing Roblox and sending to Discord every minute").pack(pady=8)
     Label(root, text="Copy this token into the Luau script:").pack()
     token_field = Entry(root, width=40, font=("Consolas", 10))
     token_field.insert(0, TOKEN)
