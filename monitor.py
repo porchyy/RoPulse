@@ -118,7 +118,7 @@ def send_webhook(url, data, screenshot, capture_error):
         body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"files[0]\"; "
                  "filename=\"roblox.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n").encode() + screenshot + b"\r\n"
     body += f"--{boundary}--\r\n".encode()
-    request = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}, method="POST")
+    request = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}", "User-Agent": "DiscordBot (https://github.com/porchyy/RoPulse, 1.0)"}, method="POST")
     with urllib.request.urlopen(request, timeout=20) as response:
         if not 200 <= response.status < 300:
             raise RuntimeError(f"HTTP {response.status}")

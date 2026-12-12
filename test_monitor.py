@@ -107,6 +107,7 @@ class MonitorTests(unittest.TestCase):
     def test_webhook_contains_embed_and_image(self, send):
         monitor.send_webhook("https://discord.com/api/webhooks/1/token", {"name": "Player"}, b"image-data", "")
         request = send.call_args.args[0]
+        self.assertEqual(request.get_header("User-agent"), "DiscordBot (https://github.com/porchyy/RoPulse, 1.0)")
         self.assertIn(b'"value": "Player"', request.data)
         self.assertIn(b"attachment://roblox.jpg", request.data)
         self.assertIn(b"image-data", request.data)

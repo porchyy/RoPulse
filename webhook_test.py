@@ -18,7 +18,7 @@ def send_test(url):
     except ValueError:
         raise ValueError("Invalid Discord webhook URL") from None
     payload = json.dumps({"content": "RoPulse webhook test: connection successful.", "allowed_mentions": {"parse": []}}).encode("utf-8")
-    request = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    request = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "User-Agent": "DiscordBot (https://github.com/porchyy/RoPulse, 1.0)"}, method="POST")
     with urllib.request.urlopen(request, timeout=20) as response:
         return response.status
 
