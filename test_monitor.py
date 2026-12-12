@@ -19,6 +19,18 @@ class FakeResponse:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_game_data_expires_only_after_first_update(self):
+        self.assertFalse(monitor.game_data_expired(None, 0, 100))
+        self.assertFalse(monitor.game_data_expired({"name": "Player"}, 100, 159))
+        self.assertTrue(monitor.game_data_expired({"name": "Player"}, 100, 160))
+
+    @patch("monitor.urllib.request.urlopen", return_value=FakeResponse())
+    def test_disconnect_alert_identifies_uncertain_status(self, send):
+        monitor.send_disconnect_alert("https://discord.com/api/webhooks/1/token", {"name": "Player"})
+        payload = json.loads(send.call_args.args[0].data)
+        self.assertIn("may have disconnected", payload["embeds"][0]["description"])
+        self.assertEqual(payload["embeds"][0]["fields"][0]["value"], "Player")
+
     @patch("monitor.send_webhook", side_effect=OSError("network down"))
     @patch("monitor.capture_window", side_effect=RuntimeError("no window"))
     def test_both_capture_and_send_failure_are_reported(self, capture, send):
