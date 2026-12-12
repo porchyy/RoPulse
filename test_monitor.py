@@ -1,5 +1,8 @@
 import json
 import unittest
+import json
+import threading
+import http.client
 from unittest.mock import patch
 
 import monitor
@@ -16,6 +19,64 @@ class FakeResponse:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_receiver_requires_token_and_valid_data(self):
+        server = monitor.ThreadingHTTPServer(("127.0.0.1", 0), monitor.Receiver)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            payload = json.dumps({"name": "Player", "display_name": "Player", "place": "Map", "uptime": "00:01:00", "ping": "20 ms"})
+            connection.request("POST", "/status", payload, {"Authorization": "Bearer wrong"})
+            self.assertEqual(connection.getresponse().status, 403)
+            connection.close()
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            connection.request("POST", "/status", "{", {"Authorization": "Bearer " + monitor.TOKEN})
+            self.assertEqual(connection.getresponse().status, 400)
+            connection.close()
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            connection.request("POST", "/status", "x" * 4097, {"Authorization": "Bearer " + monitor.TOKEN})
+            self.assertEqual(connection.getresponse().status, 400)
+            connection.close()
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            connection.request("POST", "/status", payload, {"Authorization": "Bearer " + monitor.TOKEN})
+            self.assertEqual(connection.getresponse().status, 204)
+            connection.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_next_send_wait_uses_start_time(self):
+        self.assertEqual(monitor.next_send_delay(100, 115), 585)
+        self.assertEqual(monitor.next_send_delay(100, 800), 0)
+
+    @patch("monitor.send_webhook")
+    @patch("monitor.capture_window")
+    def test_stop_during_capture_does_not_send(self, capture, send):
+        stopped = monitor.threading.Event()
+        capture.side_effect = lambda: (stopped.set(), b"image")[1]
+        monitor.send_cycle("https://discord.com/api/webhooks/1/token", {}, stopped)
+        send.assert_not_called()
+
+    @patch("monitor.send_webhook")
+    @patch("monitor.capture_window", side_effect=RuntimeError("no window"))
+    def test_capture_failure_is_reported(self, capture, send):
+        self.assertEqual(monitor.send_cycle("https://discord.com/api/webhooks/1/token", {}, threading.Event()), "no window")
+        self.assertEqual(send.call_args.args[3], "no window")
+
+    @patch("monitor.window_process_name", return_value="notepad.exe", create=True)
+    @patch("monitor.ImageGrab.grab")
+    def test_untrusted_window_is_never_captured(self, grab, owner):
+        with patch("monitor.ctypes.windll.user32.FindWindowW", return_value=123), \
+             patch("monitor.ctypes.windll.user32.IsIconic", return_value=0):
+            with self.assertRaises(RuntimeError):
+                monitor.capture_window()
+        grab.assert_not_called()
+
+    def test_malformed_webhook_url_is_rejected(self):
+        self.assertFalse(monitor.valid_webhook_url("https://[invalid"))
+        self.assertTrue(monitor.valid_webhook_url("https://discord.com/api/webhooks/123/token"))
+
     @patch("monitor.urllib.request.urlopen", return_value=FakeResponse())
     def test_webhook_contains_embed_and_image(self, send):
         monitor.send_webhook("https://discord.com/api/webhooks/1/token", {"name": "Player"}, b"image-data", "")

@@ -1,6 +1,7 @@
 import ctypes
 import io
 import json
+import ntpath
 import secrets
 import threading
 import time
@@ -8,6 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ctypes import wintypes
 from tkinter import Button, Entry, Label, StringVar, Tk, simpledialog, messagebox
 
 from PIL import ImageGrab
@@ -18,6 +20,14 @@ TOKEN = secrets.token_urlsafe(24)
 state = {"data": None, "received": 0.0}
 state_lock = threading.Lock()
 stop = threading.Event()
+
+
+def valid_webhook_url(url):
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        return parsed.scheme == "https" and parsed.hostname == "discord.com" and parsed.path.startswith("/api/webhooks/")
+    except ValueError:
+        return False
 
 
 class Receiver(BaseHTTPRequestHandler):
@@ -47,13 +57,36 @@ class Receiver(BaseHTTPRequestHandler):
         pass
 
 
+def window_process_name(hwnd):
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    pid = wintypes.DWORD()
+    if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
+        return ""
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(32768)
+        path = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
+            return ""
+        return ntpath.basename(path.value).lower()
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def capture_window():
     user32 = ctypes.windll.user32
     user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
     user32.FindWindowW.restype = ctypes.c_void_p
     user32.IsIconic.argtypes = [ctypes.c_void_p]
     hwnd = user32.FindWindowW(None, "Roblox")
-    if not hwnd or user32.IsIconic(hwnd):
+    if not hwnd or user32.IsIconic(hwnd) or window_process_name(hwnd) not in ("robloxplayerbeta.exe", "windows10universal.exe"):
         raise RuntimeError("ไม่พบหน้าต่าง Roblox หรือหน้าต่างถูกย่อ")
     image = ImageGrab.grab(window=hwnd)
     image.thumbnail((1920, 1080))
@@ -87,16 +120,30 @@ def send_webhook(url, data, screenshot, capture_error):
             raise RuntimeError(f"HTTP {response.status}")
 
 
+def next_send_delay(started, now):
+    return max(0, INTERVAL - (now - started))
+
+
+def send_cycle(url, data, stopped):
+    try:
+        screenshot, capture_error = capture_window(), ""
+    except Exception as exc:
+        screenshot, capture_error = None, str(exc)
+    if stopped.is_set():
+        return None
+    send_webhook(url, data or {}, screenshot, capture_error)
+    return capture_error
+
+
 def main():
     root = Tk()
     root.title("Roblox Discord Monitor")
-    root.geometry("540x220")
+    root.geometry("540x250")
     url = simpledialog.askstring("Discord Webhook", "ใส่ Discord Webhook URL:", show="*", parent=root)
     if not url:
         root.destroy()
         return
-    parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" or parsed.hostname != "discord.com" or not parsed.path.startswith("/api/webhooks/"):
+    if not valid_webhook_url(url):
         messagebox.showerror("Webhook", "กรุณาใส่ Discord Webhook URL ที่ถูกต้อง")
         root.destroy()
         return
@@ -109,6 +156,7 @@ def main():
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     status = StringVar(value="กำลังเริ่มทำงาน")
+    connection = StringVar(value="ยังไม่ได้รับข้อมูลจากเกม")
     Label(root, text="กำลังจับภาพ Roblox และส่ง Discord ทุก 10 นาที").pack(pady=8)
     Label(root, text="คัดลอกรหัสนี้ไปใส่ในสคริปต์ Luau:").pack()
     token_field = Entry(root, width=40, font=("Consolas", 10))
@@ -116,6 +164,15 @@ def main():
     token_field.config(state="readonly")
     token_field.pack()
     Label(root, textvariable=status, wraplength=500).pack(pady=8)
+    Label(root, textvariable=connection, wraplength=500).pack()
+
+    def update_connection():
+        with state_lock:
+            connected = state["data"] is not None and time.monotonic() - state["received"] < 60
+        connection.set("ได้รับข้อมูลจากเกมแล้ว" if connected else "ยังไม่ได้รับข้อมูลจากเกม หรือข้อมูลหมดอายุ")
+        root.after(1000, update_connection)
+
+    update_connection()
 
     def close():
         stop.set()
@@ -128,20 +185,21 @@ def main():
 
     def worker():
         while not stop.is_set():
+            started = time.monotonic()
             with state_lock:
                 data = state["data"] if time.monotonic() - state["received"] < 60 else None
             try:
-                screenshot, capture_error = capture_window(), ""
-            except Exception as exc:
-                screenshot, capture_error = None, str(exc)
-            try:
-                send_webhook(url, data or {}, screenshot, capture_error)
+                capture_error = send_cycle(url, data, stop)
+                if capture_error is None:
+                    break
                 result = "ส่งแล้ว" if data else "ส่งแล้ว — ยังไม่ได้รับข้อมูลจากสคริปต์ในเกม"
+                if capture_error:
+                    result += " — จับภาพไม่ได้: " + capture_error
             except Exception as exc:
                 result = "ส่งไม่สำเร็จ: " + str(exc)
             if not stop.is_set():
                 root.after(0, status.set, result)
-            stop.wait(INTERVAL)
+            stop.wait(next_send_delay(started, time.monotonic()))
 
     threading.Thread(target=worker, daemon=True).start()
     root.mainloop()
