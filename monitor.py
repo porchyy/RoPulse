@@ -82,12 +82,16 @@ def window_process_name(hwnd):
 
 def capture_window():
     user32 = ctypes.windll.user32
-    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.FindWindowExW.restype = wintypes.HWND
     user32.IsIconic.argtypes = [ctypes.c_void_p]
-    hwnd = user32.FindWindowW(None, "Roblox")
-    if not hwnd or user32.IsIconic(hwnd) or window_process_name(hwnd) not in ("robloxplayerbeta.exe", "windows10universal.exe"):
-        raise RuntimeError("ไม่พบหน้าต่าง Roblox หรือหน้าต่างถูกย่อ")
+    hwnd = None
+    while True:
+        hwnd = user32.FindWindowExW(None, hwnd, None, "Roblox")
+        if not hwnd:
+            raise RuntimeError("ไม่พบหน้าต่าง Roblox หรือหน้าต่างถูกย่อ")
+        if not user32.IsIconic(hwnd) and window_process_name(hwnd) in ("robloxplayerbeta.exe", "windows10universal.exe"):
+            break
     image = ImageGrab.grab(window=hwnd)
     image.thumbnail((1920, 1080))
     output = io.BytesIO()
@@ -131,7 +135,12 @@ def send_cycle(url, data, stopped):
         screenshot, capture_error = None, str(exc)
     if stopped.is_set():
         return None
-    send_webhook(url, data or {}, screenshot, capture_error)
+    try:
+        send_webhook(url, data or {}, screenshot, capture_error)
+    except Exception as exc:
+        if capture_error:
+            raise RuntimeError(f"{exc} — จับภาพไม่ได้: {capture_error}") from exc
+        raise
     return capture_error
 
 

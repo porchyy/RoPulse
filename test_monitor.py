@@ -19,6 +19,20 @@ class FakeResponse:
 
 
 class MonitorTests(unittest.TestCase):
+    @patch("monitor.send_webhook", side_effect=OSError("network down"))
+    @patch("monitor.capture_window", side_effect=RuntimeError("no window"))
+    def test_both_capture_and_send_failure_are_reported(self, capture, send):
+        with self.assertRaisesRegex(RuntimeError, "no window"):
+            monitor.send_cycle("https://discord.com/api/webhooks/1/token", {}, threading.Event())
+
+    @patch("monitor.window_process_name", side_effect=["notepad.exe", "robloxplayerbeta.exe"])
+    @patch("monitor.ImageGrab.grab")
+    def test_find_game_after_another_window_with_same_title(self, grab, owner):
+        with patch("monitor.ctypes.windll.user32.FindWindowExW", side_effect=[123, 456]), \
+             patch("monitor.ctypes.windll.user32.IsIconic", return_value=0):
+            monitor.capture_window()
+        grab.assert_called_once_with(window=456)
+
     def test_receiver_requires_token_and_valid_data(self):
         server = monitor.ThreadingHTTPServer(("127.0.0.1", 0), monitor.Receiver)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -67,7 +81,7 @@ class MonitorTests(unittest.TestCase):
     @patch("monitor.window_process_name", return_value="notepad.exe", create=True)
     @patch("monitor.ImageGrab.grab")
     def test_untrusted_window_is_never_captured(self, grab, owner):
-        with patch("monitor.ctypes.windll.user32.FindWindowW", return_value=123), \
+        with patch("monitor.ctypes.windll.user32.FindWindowExW", side_effect=[123, 0]), \
              patch("monitor.ctypes.windll.user32.IsIconic", return_value=0):
             with self.assertRaises(RuntimeError):
                 monitor.capture_window()
