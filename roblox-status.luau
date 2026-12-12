@@ -1,7 +1,7 @@
-local TOKEN = "ใส่รหัสจากหน้าต่างโปรแกรม Windows"
+local TOKEN = "INSERT_TOKEN_FROM_WINDOWS_APP"
 local requestHttp = request or http_request or (syn and syn.request)
-assert(type(requestHttp) == "function", "ตัวรันไม่รองรับ HTTP request")
-assert(TOKEN ~= "ใส่รหัสจากหน้าต่างโปรแกรม Windows", "กรุณาใส่รหัสจากโปรแกรม Windows")
+assert(type(requestHttp) == "function", "Executor does not support HTTP requests")
+assert(TOKEN ~= "INSERT_TOKEN_FROM_WINDOWS_APP", "Enter the token from the Windows app")
 
 local players = game:GetService("Players")
 local http = game:GetService("HttpService")
@@ -27,14 +27,14 @@ while true do
                 display_name = player.DisplayName,
                 place = mapOk and map or ("Place ID: " .. tostring(game.PlaceId)),
                 uptime = string.format("%02d:%02d:%02d", math.floor(elapsed / 3600), math.floor(elapsed % 3600 / 60), elapsed % 60),
-                ping = pingOk and string.format("%.0f ms", ping * 1000) or "ไม่พร้อมใช้งาน",
+                ping = pingOk and string.format("%.0f ms", ping * 1000) or "Unavailable",
             }),
         })
         local status = response and (response.StatusCode or response.Status)
         if type(status) == "number" and (status < 200 or status >= 300) then
-            warn("ส่งข้อมูลให้โปรแกรม Windows ไม่สำเร็จ: HTTP " .. status)
+            warn("Failed to send data to the Windows app: HTTP " .. status)
         end
     end)
-    if not ok then warn("ส่งข้อมูลให้โปรแกรม Windows ไม่สำเร็จ: " .. tostring(err)) end
+    if not ok then warn("Failed to send data to the Windows app: " .. tostring(err)) end
     task.wait(15)
 end

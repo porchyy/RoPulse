@@ -89,7 +89,7 @@ def capture_window():
     while True:
         hwnd = user32.FindWindowExW(None, hwnd, None, "Roblox")
         if not hwnd:
-            raise RuntimeError("ไม่พบหน้าต่าง Roblox หรือหน้าต่างถูกย่อ")
+            raise RuntimeError("Roblox window not found or minimized")
         if not user32.IsIconic(hwnd) and window_process_name(hwnd) in ("robloxplayerbeta.exe", "windows10universal.exe"):
             break
     image = ImageGrab.grab(window=hwnd)
@@ -101,15 +101,15 @@ def capture_window():
 
 def send_webhook(url, data, screenshot, capture_error):
     fields = [
-        {"name": title, "value": data.get(key, "ไม่พร้อมใช้งาน"), "inline": True}
+        {"name": title, "value": data.get(key, "Unavailable"), "inline": True}
         for title, key in [("Player Name", "name"), ("Display Name", "display_name"),
-                           ("แมพ", "place"), ("เวลาออนไลน์", "uptime"), ("Ping", "ping")]
+                           ("Map", "place"), ("Uptime", "uptime"), ("Ping", "ping")]
     ]
-    embed = {"title": "🟢 สถานะ Roblox", "color": 0x2ECC71, "fields": fields}
+    embed = {"title": "🟢 Roblox Status", "color": 0x2ECC71, "fields": fields}
     if screenshot:
         embed["image"] = {"url": "attachment://roblox.jpg"}
     else:
-        embed["description"] = "จับภาพไม่ได้: " + capture_error[:500]
+        embed["description"] = "Screenshot unavailable: " + capture_error[:500]
     payload = json.dumps({"embeds": [embed], "allowed_mentions": {"parse": []}}, ensure_ascii=False).encode("utf-8")
     boundary = "----RobloxMonitor" + secrets.token_hex(16)
     body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\n"
@@ -139,7 +139,7 @@ def send_cycle(url, data, stopped):
         send_webhook(url, data or {}, screenshot, capture_error)
     except Exception as exc:
         if capture_error:
-            raise RuntimeError(f"{exc} — จับภาพไม่ได้: {capture_error}") from exc
+            raise RuntimeError(f"{exc} — Screenshot unavailable: {capture_error}") from exc
         raise
     return capture_error
 
@@ -148,26 +148,26 @@ def main():
     root = Tk()
     root.title("Roblox Discord Monitor")
     root.geometry("540x250")
-    url = simpledialog.askstring("Discord Webhook", "ใส่ Discord Webhook URL:", show="*", parent=root)
+    url = simpledialog.askstring("Discord Webhook", "Enter Discord Webhook URL:", show="*", parent=root)
     if not url:
         root.destroy()
         return
     if not valid_webhook_url(url):
-        messagebox.showerror("Webhook", "กรุณาใส่ Discord Webhook URL ที่ถูกต้อง")
+        messagebox.showerror("Webhook", "Please enter a valid Discord Webhook URL")
         root.destroy()
         return
     try:
         server = ThreadingHTTPServer(("127.0.0.1", PORT), Receiver)
     except OSError as exc:
-        messagebox.showerror("เริ่มโปรแกรมไม่ได้", f"เปิดพอร์ต {PORT} ไม่ได้: {exc}")
+        messagebox.showerror("Could not start", f"Could not open port {PORT}: {exc}")
         root.destroy()
         return
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    status = StringVar(value="กำลังเริ่มทำงาน")
-    connection = StringVar(value="ยังไม่ได้รับข้อมูลจากเกม")
-    Label(root, text="กำลังจับภาพ Roblox และส่ง Discord ทุก 10 นาที").pack(pady=8)
-    Label(root, text="คัดลอกรหัสนี้ไปใส่ในสคริปต์ Luau:").pack()
+    status = StringVar(value="Starting")
+    connection = StringVar(value="Waiting for game data")
+    Label(root, text="Capturing Roblox and sending to Discord every 10 minutes").pack(pady=8)
+    Label(root, text="Copy this token into the Luau script:").pack()
     token_field = Entry(root, width=40, font=("Consolas", 10))
     token_field.insert(0, TOKEN)
     token_field.config(state="readonly")
@@ -178,7 +178,7 @@ def main():
     def update_connection():
         with state_lock:
             connected = state["data"] is not None and time.monotonic() - state["received"] < 60
-        connection.set("ได้รับข้อมูลจากเกมแล้ว" if connected else "ยังไม่ได้รับข้อมูลจากเกม หรือข้อมูลหมดอายุ")
+        connection.set("Game data received" if connected else "Waiting for game data or data expired")
         root.after(1000, update_connection)
 
     update_connection()
@@ -189,7 +189,7 @@ def main():
         server.server_close()
         root.destroy()
 
-    Button(root, text="หยุดโปรแกรม", command=close).pack()
+    Button(root, text="Stop", command=close).pack()
     root.protocol("WM_DELETE_WINDOW", close)
 
     def worker():
@@ -201,11 +201,11 @@ def main():
                 capture_error = send_cycle(url, data, stop)
                 if capture_error is None:
                     break
-                result = "ส่งแล้ว" if data else "ส่งแล้ว — ยังไม่ได้รับข้อมูลจากสคริปต์ในเกม"
+                result = "Sent" if data else "Sent — waiting for game data"
                 if capture_error:
-                    result += " — จับภาพไม่ได้: " + capture_error
+                    result += " — Screenshot unavailable: " + capture_error
             except Exception as exc:
-                result = "ส่งไม่สำเร็จ: " + str(exc)
+                result = "Send failed: " + str(exc)
             if not stop.is_set():
                 root.after(0, status.set, result)
             stop.wait(next_send_delay(started, time.monotonic()))
